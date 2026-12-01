@@ -1,5 +1,5 @@
 /* Офлайн-кэш. Меняй VERSION при обновлении файлов. */
-const VERSION = 'opora-v0.14.2';
+const VERSION = 'opora-v0.14.3';
 
 const SHELL = [
   './',

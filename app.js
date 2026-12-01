@@ -157,9 +157,16 @@ import {
   SYNC_TOO_LARGE,
   SYNC_BUSY_SERVER,
   SYNC_RETRY,
-  SYNC_LOAD_META,
   SYNC_DATE_UNKNOWN,
-  SYNC_LOAD_CONFIRM,
+  SYNC_LOAD_LOCAL_LINE,
+  SYNC_LOAD_COPY_LINE,
+  SYNC_LOAD_AFTER,
+  SYNC_LOAD_ALSO,
+  SYNC_LOAD_KEEP,
+  SYNC_LOAD_LOCAL_EMPTY,
+  SYNC_LOAD_AFTER_EMPTY,
+  SYNC_LOAD_COPY_EMPTY,
+  SYNC_LOAD_AFTER_COPY_EMPTY,
   SYNC_LOAD_YES,
   SYNC_LOAD_CANCEL,
   SYNC_LOAD_OK,
@@ -183,6 +190,14 @@ import {
   EMPTY_TITLE,
   EMPTY_TEXT,
   EMPTY_IMPORT,
+  RESTORE_TITLE,
+  RESTORE_LEAD,
+  RESTORE_FILE,
+  RESTORE_FILE_HINT,
+  RESTORE_SYNC,
+  RESTORE_SYNC_HINT,
+  RESTORE_PASTE,
+  RESTORE_PASTE_HINT,
   PERSIST_LABEL,
   PERSIST_YES,
   PERSIST_NO,
@@ -274,6 +289,7 @@ import {
   topicStats,
   lastHelped,
   timesWord,
+  entriesWord,
   LIST_LIMIT,
 } from './topics.js';
 import {
@@ -2145,6 +2161,33 @@ const SCREENS = {
       </div>`;
   },
 
+  /**
+   * Все входы восстановления на одном экране. Раньше «данные не найдены»
+   * вело сразу в файл, и человек с кодом сохранения не видел, что копию
+   * можно забрать с сервера. Порядок — по частоте: файл, сервер, текст.
+   */
+  restore() {
+    const card = (act, title, hint) => `
+      <button class="card" data-act="${act}">
+        <div class="card__title">${esc(title)}</div>
+        <div class="card__meta">${esc(hint)}</div>
+        <span class="card__chev" aria-hidden="true">›</span>
+      </button>`;
+    return `
+      <div class="screen">
+        <button class="back" data-act="back">‹ назад</button>
+        <header class="head">
+          <div class="eyebrow">восстановление</div>
+          <h1>${esc(RESTORE_TITLE)}</h1>
+          <p class="lead">${esc(RESTORE_LEAD)}</p>
+        </header>
+        ${card('import', RESTORE_FILE, RESTORE_FILE_HINT)}
+        ${card('sync-load', RESTORE_SYNC, RESTORE_SYNC_HINT)}
+        ${card('paste', RESTORE_PASTE, RESTORE_PASTE_HINT)}
+        ${pasteBlock()}
+      </div>`;
+  },
+
   sync() {
     if (syncEntry) {
       return `
@@ -2593,7 +2636,9 @@ function restoreBanner() {
     <section class="restore">
       <h2 class="restore__title">${esc(EMPTY_TITLE)}</h2>
       <p class="restore__text">${esc(EMPTY_TEXT)}</p>
-      <button class="btn btn--primary" data-act="import">${esc(EMPTY_IMPORT)}</button>
+      <button class="btn btn--primary" data-act="go" data-screen="restore">
+        ${esc(EMPTY_IMPORT)}
+      </button>
     </section>`;
 }
 
@@ -2886,6 +2931,8 @@ function startSyncLoad() {
 /** Замена локальных данных скачанной копией — только по кнопке. */
 function applySyncPending() {
   if (!syncPending) return;
+  // Сколько записей пришло — для строки «Данные загружены… Записей: N.».
+  const loaded = syncPending.data.entries.length;
   // Копия не содержит черновик записи и последний экран — это состояние
   // телефона, а не записи (buildExport их обнуляет). Значит, стирать их
   // нечем: при замене остаются те, что уже есть здесь. Иначе загрузка
@@ -2895,21 +2942,42 @@ function applySyncPending() {
   data.ts = Date.now();
   save();
   journal('cloud_loaded');
-  notice = SYNC_LOAD_OK;
+  notice = fill(SYNC_LOAD_OK, { n: String(loaded) });
   syncPending = null;
   syncError = '';
   syncRetry = '';
   render();
 }
 
-/** Строка копии для подтверждения: дата и размер, без обещаний. */
+/**
+ * Подтверждение замены: сколько записей на телефоне, сколько в копии,
+ * от какой даты и что станет после. Числа — из данных, которые уже есть;
+ * ничего не считается «на глаз».
+ */
 function syncPendingBlock() {
   if (!syncPending) return '';
   const when = syncPending.date ? fmtDate(syncPending.date) : SYNC_DATE_UNKNOWN;
+  const local = data.entries.length;
+  const copy = syncPending.data.entries.length;
+
+  const lines = [
+    local === 0
+      ? SYNC_LOAD_LOCAL_EMPTY
+      : fill(SYNC_LOAD_LOCAL_LINE, { local: `${local} ${entriesWord(local)}` }),
+    copy === 0
+      ? SYNC_LOAD_COPY_EMPTY
+      : fill(SYNC_LOAD_COPY_LINE, { copy: `${copy} ${entriesWord(copy)}`, date: when }),
+  ];
+  // Что станет после. Пустой телефон не пугаем словами про удаление,
+  // пустую копию — не смягчаем.
+  if (copy === 0) lines.push(SYNC_LOAD_AFTER_COPY_EMPTY);
+  else if (local === 0) lines.push(SYNC_LOAD_AFTER_EMPTY);
+  else lines.push(SYNC_LOAD_AFTER);
+  lines.push(SYNC_LOAD_ALSO, SYNC_LOAD_KEEP);
+
   return `
     <div class="note">
-      <p>${esc(fill(SYNC_LOAD_META, { date: when, size: syncPending.size }))}</p>
-      <p>${esc(SYNC_LOAD_CONFIRM)}</p>
+      ${lines.map((line) => `<p>${esc(line)}</p>`).join('')}
       <button class="btn btn--primary" data-act="sync-apply">${esc(SYNC_LOAD_YES)}</button>
       <button class="btn btn--ghost" data-act="sync-cancel">${esc(SYNC_LOAD_CANCEL)}</button>
     </div>`;

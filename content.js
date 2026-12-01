@@ -712,13 +712,28 @@ export const SYNC_TOO_LARGE = 'Копия больше 8 МиБ — сервер
 export const SYNC_BUSY_SERVER = 'Сервер просит подождать и повторить позже.';
 export const SYNC_RETRY = 'Повторить';
 
-export const SYNC_LOAD_META = 'Копия от {date}, размер {size} байт.';
+// Подтверждение замены называет обе стороны числом и говорит, что станет
+// после: без этого «заменить» читается как «стереть». Слово «запись»
+// согласуется с числом (entriesWord), дата — от копии, а не от телефона.
 export const SYNC_DATE_UNKNOWN = 'дата неизвестна';
-export const SYNC_LOAD_CONFIRM =
-  'Заменить данные на этом телефоне копией с сервера? Это нельзя отменить.';
+export const SYNC_LOAD_LOCAL_LINE = 'На телефоне сейчас: {local}.';
+export const SYNC_LOAD_COPY_LINE = 'В копии на сервере: {copy}, от {date}.';
+export const SYNC_LOAD_AFTER =
+  'После замены на телефоне останутся только записи из копии, остальные ' +
+  'будут удалены. Стирать заранее ничего не нужно.';
+export const SYNC_LOAD_ALSO =
+  'Карточка, контакты, лекарства и отметки тоже станут из копии.';
+export const SYNC_LOAD_KEEP = 'Черновик и оценка останутся. Отменить это нельзя.';
+// На телефоне пусто: подтверждение короткое, без слов про удаление.
+export const SYNC_LOAD_LOCAL_EMPTY = 'На телефоне сейчас записей нет.';
+export const SYNC_LOAD_AFTER_EMPTY = 'После замены на телефоне будут записи из копии.';
+// В копии пусто: говорим прямо, что телефон станет пустым.
+export const SYNC_LOAD_COPY_EMPTY = 'В копии на сервере нет записей.';
+export const SYNC_LOAD_AFTER_COPY_EMPTY =
+  'После замены телефон станет пустым: записи, которых нет в копии, будут удалены.';
 export const SYNC_LOAD_YES = 'Заменить';
 export const SYNC_LOAD_CANCEL = 'Отмена';
-export const SYNC_LOAD_OK = 'Данные загружены с сервера.';
+export const SYNC_LOAD_OK = 'Данные загружены с сервера. Записей: {n}.';
 
 export const SYNC_CODE_TITLE = 'Код сохранения';
 export const SYNC_CODE_WHO = 'Опора · 32 знака';
@@ -762,8 +777,22 @@ export const ABOUT_SCHEMA_NOTE =
   'а копию из более новой версии приложение примет только после обновления.';
 
 export const EMPTY_TITLE = 'данные не найдены';
-export const EMPTY_TEXT = 'Можно восстановить из файла.';
-export const EMPTY_IMPORT = 'Восстановить из файла';
+export const EMPTY_TEXT =
+  'Их можно вернуть из файла, вставить текстом или забрать с сервера, ' +
+  'если есть код сохранения.';
+export const EMPTY_IMPORT = 'Вернуть данные';
+
+// Экран выбора пути восстановления: все входы на одном месте, а не
+// угадывание, что «восстановить» значит только файл. Порядок — по частоте:
+// файл и сервер, вставка текстом третьей.
+export const RESTORE_TITLE = 'Как вернуть данные';
+export const RESTORE_LEAD = 'Выбери, откуда вернуть записи.';
+export const RESTORE_FILE = 'Из файла';
+export const RESTORE_FILE_HINT = 'Файл копии .json, который сохранили или прислали себе.';
+export const RESTORE_SYNC = 'С сервера';
+export const RESTORE_SYNC_HINT = 'Код сохранения из 32 символов и копия на сервере.';
+export const RESTORE_PASTE = 'Вставить текст';
+export const RESTORE_PASTE_HINT = 'Текст копии из переписки — вставится в поле.';
 
 export const PERSIST_LABEL = 'защищено от очистки';
 export const PERSIST_YES = 'да';
