@@ -765,6 +765,19 @@ export function parseImport(text) {
 }
 
 /**
+ * Черновик записи и последний экран — состояние телефона, а не записи:
+ * в копию они не входят (`buildExport` их обнуляет). Значит, при замене
+ * локальных данных копией стирать их нечем — остаются те, что уже есть
+ * на этом телефоне. Иначе загрузка молча уносила бы недописанный текст.
+ */
+export function keepDeviceState(copyData, localData) {
+  const next = { ...copyData };
+  if (localData && obj(localData.draft)) next.draft = localData.draft;
+  if (localData && obj(localData.resume)) next.resume = localData.resume;
+  return next;
+}
+
+/**
  * Что дал импорт: сколько записей дневника добавилось и сколько уже было.
  * Считается по тому же ключу, что и слияние.
  */

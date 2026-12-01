@@ -1,5 +1,5 @@
 /* Офлайн-кэш. Меняй VERSION при обновлении файлов. */
-const VERSION = 'opora-v0.12.0';
+const VERSION = 'opora-v0.14.2';
 
 const SHELL = [
   './',
@@ -17,6 +17,8 @@ const SHELL = [
   './features.js',
   './messages.js',
   './events.js',
+  './sync.js',
+  './cloud.js',
   './manifest.webmanifest',
   './icons/favicon.svg',
   './icons/icon-192.png',

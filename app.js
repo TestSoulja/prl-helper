@@ -141,6 +141,39 @@ import {
   IMPORT_ERR_VERSION,
   IMPORT_ERR_DATA,
   IMPORT_ERR_NEWER,
+  SYNC_TITLE,
+  SYNC_LEAD,
+  SYNC_SAVE_BUTTON,
+  SYNC_LOAD_BUTTON,
+  SYNC_CODE_BUTTON,
+  SYNC_SAVE_BUSY,
+  SYNC_LOAD_BUSY,
+  SYNC_SAVE_OK,
+  SYNC_SAVE_FAIL,
+  SYNC_NET_FAIL,
+  SYNC_NOT_FOUND,
+  SYNC_LOAD_BAD,
+  SYNC_LOAD_NEWER,
+  SYNC_TOO_LARGE,
+  SYNC_BUSY_SERVER,
+  SYNC_RETRY,
+  SYNC_LOAD_META,
+  SYNC_DATE_UNKNOWN,
+  SYNC_LOAD_CONFIRM,
+  SYNC_LOAD_YES,
+  SYNC_LOAD_CANCEL,
+  SYNC_LOAD_OK,
+  SYNC_CODE_TITLE,
+  SYNC_CODE_WHO,
+  SYNC_CODE_LEAD,
+  SYNC_CODE_ONCE,
+  SYNC_CODE_DONE,
+  SYNC_CODE_LOST,
+  SYNC_CODE_ENTRY_TITLE,
+  SYNC_CODE_ENTRY_LEAD,
+  SYNC_CODE_ENTRY_BAD,
+  SYNC_CODE_ENTRY_GO,
+  SYNC_CODE_NONE,
   SAVE_FAILED_TITLE,
   SAVE_FAILED_TEXT,
   CORRUPT_TITLE,
@@ -199,6 +232,7 @@ import {
   saveOutcome,
   copyKind,
   emptyDraft,
+  keepDeviceState,
   SCHEMA_VERSION,
   STORAGE_BAD,
   STORAGE_EMPTY,
@@ -265,6 +299,16 @@ import {
 import { planSteps, firstPerson, awayText } from './card.js';
 import { featureOn } from './features.js';
 import { addEvent, sessionKind } from './events.js';
+import {
+  newSyncSecret,
+  encodeSyncCode,
+  decodeSyncCode,
+  groupSyncCode,
+  keysOfSyncSecret,
+  encryptCopy,
+  decryptCopy,
+} from './sync.js';
+import { saveBlob, loadBlob } from './cloud.js';
 
 /* ------------------------------------------------------------------ */
 /*  Состояние                                                          */
@@ -284,6 +328,50 @@ const SEEN = 'opora.seen';
 // флаг диагностики: в установленном приложении адресной строки нет,
 // поэтому ?debug=1 там недоступен — переключаем пятью тапами по версии
 const DEBUG = 'opora.debug';
+
+// Код сохранения — отдельный секрет, а не данные. В opora.v1 его нет,
+// в копию и в файл он не попадает: иначе код уехал бы в переписку.
+const SYNC_CODE_KEY = 'opora.sync.v1';
+
+function readSyncState() {
+  try {
+    const value = JSON.parse(localStorage.getItem(SYNC_CODE_KEY) || 'null');
+    if (value && typeof value.code === 'string' && value.code.length === 32) {
+      return { code: value.code, confirmedAt: Number(value.confirmedAt) || 0 };
+    }
+  } catch {
+    /* приватный режим — код покажем и попросим записать */
+  }
+  return { code: '', confirmedAt: 0 };
+}
+
+function writeSyncState() {
+  try {
+    localStorage.setItem(SYNC_CODE_KEY, JSON.stringify(sync));
+  } catch {
+    /* не записалось — код останется на экране до перезагрузки */
+  }
+}
+
+let sync = readSyncState();
+// действие идёт прямо сейчас: кнопки не нажимаются второй раз
+let syncBusy = false;
+// одна строка отказа — вместо тишины
+let syncError = '';
+// что предложить повторить: 'save' | 'load' | '' — и больше ничего
+let syncRetry = '';
+// что делается прямо сейчас: 'save' | 'load' | '' — для подписи «Сохраняем…»
+let syncAction = '';
+// после «Я записал(а)» продолжить сохранение, а не просто закрыть экран
+let syncAfterCode = '';
+// ввода кода ещё нет: новый телефон не знает, что искать
+let syncEntry = false;
+let syncEntryText = '';
+let syncEntryError = '';
+// скачанная копия ждёт подтверждения; локальные данные до него не тронуты
+let syncPending = null;
+// производные ключи по коду: S заново не декодируется на каждую отрисовку
+let syncKeysCache = { code: '', keys: null };
 
 const defaults = () => ({
   ...normalize(null),
@@ -2029,6 +2117,19 @@ const SCREENS = {
           ${pasteBlock()}
         </section>
 
+        <section class="copy">
+          <h2 class="copy__title">${esc(SYNC_TITLE)}</h2>
+          <button class="btn btn--primary" data-act="sync-save" ${syncBusy ? 'disabled' : ''}>${esc(
+            SYNC_SAVE_BUTTON,
+          )}</button>
+          <button class="btn" data-act="sync-load" ${syncBusy ? 'disabled' : ''}>${esc(
+            SYNC_LOAD_BUTTON,
+          )}</button>
+          <button class="btn btn--ghost" data-act="sync-code">${esc(SYNC_CODE_BUTTON)}</button>
+          <p class="hint">${esc(SYNC_LEAD)}</p>
+          ${syncBlock()}
+        </section>
+
         ${debugBlock()}
         <div class="persist">
           <div class="persist__row">
@@ -2041,6 +2142,53 @@ const SCREENS = {
         </div>
         <button class="btn btn--ghost btn--danger" data-act="erase">Стереть всё</button>
         <div class="safety">${esc(SAFETY_NOTE)}</div>
+      </div>`;
+  },
+
+  sync() {
+    if (syncEntry) {
+      return `
+        <div class="screen">
+          <button class="back" data-act="back">‹ назад</button>
+          <header class="head">
+            <div class="eyebrow">онлайн-копия</div>
+            <h1>${esc(SYNC_CODE_ENTRY_TITLE)}</h1>
+            <p class="hint">${esc(SYNC_CODE_WHO)}</p>
+          </header>
+          <p class="lead">${esc(SYNC_CODE_ENTRY_LEAD)}</p>
+          <label class="field">
+            <span class="field__label">Код</span>
+            <input
+              id="sync-code-input"
+              type="text"
+              inputmode="text"
+              autocomplete="off"
+              autocapitalize="characters"
+              spellcheck="false"
+              value="${esc(syncEntryText)}"
+            />
+          </label>
+          ${syncEntryError ? `<p class="status" role="status">${esc(syncEntryError)}</p>` : ''}
+          <button class="btn btn--primary" data-act="sync-entry-go">${esc(SYNC_CODE_ENTRY_GO)}</button>
+        </div>`;
+    }
+
+    return `
+      <div class="screen">
+        <button class="back" data-act="back">‹ назад</button>
+        <header class="head">
+          <div class="eyebrow">онлайн-копия</div>
+          <h1>${esc(SYNC_CODE_TITLE)}</h1>
+          <p class="hint">${esc(SYNC_CODE_WHO)}</p>
+        </header>
+        <div class="code" aria-label="код сохранения">${groupSyncCode(sync.code)
+          .split('-')
+          .map((g) => `<span class="code__g">${esc(g)}</span>`)
+          .join('-')}</div>
+        <p class="lead">${esc(SYNC_CODE_LEAD)}</p>
+        ${sync.confirmedAt ? '' : `<p class="hint">${esc(SYNC_CODE_ONCE)}</p>`}
+        <div class="safety">${esc(SYNC_CODE_LOST)}</div>
+        <button class="btn btn--primary" data-act="sync-code-done">${esc(SYNC_CODE_DONE)}</button>
       </div>`;
   },
 
@@ -2057,7 +2205,7 @@ const SCREENS = {
           где можно собрать свои собственные слова заранее.
         </p>
         <p class="muted small">
-          Приложение не ставит диагнозов, ничего не считает и никуда не отправляет.
+          Приложение не ставит диагнозов, ничего не считает и само ничего не отправляет.
           Все записи хранятся в этом браузере на этом телефоне — в двух местах,
           чтобы пережить очистку одного из них.
         </p>
@@ -2575,6 +2723,218 @@ function makeCopyFile(text) {
 }
 
 /* ------------------------------------------------------------------ */
+/*  Онлайн-копия: только по нажатию                                   */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Производные ключи по коду. Сам S живёт только в localStorage отдельным
+ * секретом и в opora.v1 не попадает — иначе он уехал бы вместе с копией.
+ * Ни в console, ни в диагностику код не пишется.
+ */
+async function syncKeysFor(code) {
+  if (syncKeysCache.code === code && syncKeysCache.keys) return syncKeysCache.keys;
+  const keys = await keysOfSyncSecret(decodeSyncCode(code));
+  syncKeysCache = { code, keys };
+  return keys;
+}
+
+function syncNewCode() {
+  sync = { code: encodeSyncCode(newSyncSecret()), confirmedAt: 0 };
+  syncKeysCache = { code: '', keys: null };
+  writeSyncState();
+}
+
+function syncFail(res, forLoad = false) {
+  if (res.kind === 'network') {
+    syncError = SYNC_NET_FAIL;
+    syncRetry = forLoad ? 'load' : 'save';
+    return;
+  }
+  if (res.kind === 'not-found') {
+    syncError = SYNC_NOT_FOUND;
+    syncRetry = '';
+    return;
+  }
+  if (res.kind === 'too-large') {
+    syncError = SYNC_TOO_LARGE;
+    syncRetry = '';
+    return;
+  }
+  if (res.kind === 'http' && res.status === 413) {
+    syncError = SYNC_TOO_LARGE;
+    syncRetry = '';
+    return;
+  }
+  if (res.kind === 'http' && res.status === 429) {
+    syncError = SYNC_BUSY_SERVER;
+    syncRetry = forLoad ? 'load' : 'save';
+    return;
+  }
+  syncError = forLoad ? SYNC_LOAD_BAD : SYNC_SAVE_FAIL;
+  syncRetry = forLoad ? 'load' : 'save';
+}
+
+/** «Сохранить онлайн»: шифруем ровно ту же копию, что отдаёт файл. */
+async function syncDoSave() {
+  if (syncBusy) return;
+  syncBusy = true;
+  syncError = '';
+  syncRetry = '';
+  syncAction = 'save';
+  notice = '';
+  render();
+  try {
+    const keys = await syncKeysFor(sync.code);
+    const blob = await encryptCopy(buildCopy(), keys.key);
+    const res = await saveBlob({ id: keys.id, token: keys.token, body: blob });
+    if (!res.ok) syncFail(res, false);
+    else {
+      notice = SYNC_SAVE_OK;
+      journal('cloud_saved');
+    }
+  } catch {
+    syncError = SYNC_SAVE_FAIL;
+    syncRetry = 'save';
+  }
+  syncBusy = false;
+  syncAction = '';
+  render();
+}
+
+/**
+ * «Загрузить с сервера»: скачиваем, расшифровываем, показываем дату и размер
+ * и только после подтверждения заменяем локальные данные. До подтверждения
+ * data не трогается.
+ */
+async function syncDoLoad() {
+  if (syncBusy) return;
+  syncBusy = true;
+  syncError = '';
+  syncRetry = '';
+  syncAction = 'load';
+  syncPending = null;
+  notice = '';
+  render();
+  try {
+    const keys = await syncKeysFor(sync.code);
+    const res = await loadBlob({ id: keys.id, token: keys.token });
+    if (!res.ok) {
+      syncFail(res, true);
+    } else {
+      let text = '';
+      try {
+        text = await decryptCopy(res.body, keys.key);
+      } catch {
+        syncError = SYNC_LOAD_BAD;
+      }
+      if (text) {
+        const parsed = parseImport(text);
+        if (!parsed.ok) {
+          syncError = parsed.error === 'newer' ? SYNC_LOAD_NEWER : SYNC_LOAD_BAD;
+        } else {
+          let madeAt = res.modified;
+          try {
+            madeAt = Date.parse(JSON.parse(text).exportedAt) || madeAt;
+          } catch {
+            /* дата — подпись, а не условие загрузки */
+          }
+          syncPending = { data: parsed.data, date: madeAt, size: res.size };
+        }
+      }
+    }
+  } catch {
+    syncError = SYNC_LOAD_BAD;
+  }
+  syncBusy = false;
+  syncAction = '';
+  render();
+}
+
+/** Генерировать код молча нельзя: сначала человек его запишет. */
+function startSyncSave() {
+  if (syncBusy) return;
+  syncError = '';
+  syncRetry = '';
+  notice = '';
+  if (!sync.code) {
+    syncNewCode();
+    syncAfterCode = 'save';
+    syncEntry = false;
+    syncEntryError = '';
+    go('sync');
+    return;
+  }
+  syncDoSave();
+}
+
+function startSyncLoad() {
+  if (syncBusy) return;
+  syncError = '';
+  syncRetry = '';
+  notice = '';
+  if (!sync.code) {
+    syncEntry = true;
+    syncEntryText = '';
+    syncEntryError = '';
+    syncAfterCode = 'load';
+    go('sync');
+    return;
+  }
+  syncDoLoad();
+}
+
+/** Замена локальных данных скачанной копией — только по кнопке. */
+function applySyncPending() {
+  if (!syncPending) return;
+  // Копия не содержит черновик записи и последний экран — это состояние
+  // телефона, а не записи (buildExport их обнуляет). Значит, стирать их
+  // нечем: при замене остаются те, что уже есть здесь. Иначе загрузка
+  // молча уносила бы недописанный текст.
+  data = keepDeviceState(syncPending.data, data);
+  draft = draftOf(data.draft);
+  data.ts = Date.now();
+  save();
+  journal('cloud_loaded');
+  notice = SYNC_LOAD_OK;
+  syncPending = null;
+  syncError = '';
+  syncRetry = '';
+  render();
+}
+
+/** Строка копии для подтверждения: дата и размер, без обещаний. */
+function syncPendingBlock() {
+  if (!syncPending) return '';
+  const when = syncPending.date ? fmtDate(syncPending.date) : SYNC_DATE_UNKNOWN;
+  return `
+    <div class="note">
+      <p>${esc(fill(SYNC_LOAD_META, { date: when, size: syncPending.size }))}</p>
+      <p>${esc(SYNC_LOAD_CONFIRM)}</p>
+      <button class="btn btn--primary" data-act="sync-apply">${esc(SYNC_LOAD_YES)}</button>
+      <button class="btn btn--ghost" data-act="sync-cancel">${esc(SYNC_LOAD_CANCEL)}</button>
+    </div>`;
+}
+
+/** Состояние на «Ещё»: занято, отказ с «Повторить», ожидание подтверждения. */
+function syncBlock() {
+  if (syncBusy) {
+    return `<p class="hint">${esc(syncAction === 'load' ? SYNC_LOAD_BUSY : SYNC_SAVE_BUSY)}</p>`;
+  }
+  const parts = [];
+  if (syncError) {
+    parts.push(
+      `<p class="status" role="status">${esc(syncError)}</p>${
+        syncRetry
+          ? `<button class="btn btn--small" data-act="sync-retry">${esc(SYNC_RETRY)}</button>`
+          : ''
+      }`,
+    );
+  }
+  parts.push(syncPendingBlock());
+  return parts.join('');
+}
+
+/* ------------------------------------------------------------------ */
 /*  Диагностика: без неё причину на чужом телефоне не узнать           */
 /* ------------------------------------------------------------------ */
 
@@ -2674,6 +3034,19 @@ const MOUNT = {
 
   contacts() {
     bindMsgField();
+  },
+
+  /**
+   * Код вводится руками, а экран перерисовывается на каждое действие:
+   * текст держим в syncEntryText, иначе ввод пропадёт при отрисовке.
+   */
+  sync() {
+    const input = document.getElementById('sync-code-input');
+    if (!input) return;
+    input.addEventListener('input', () => {
+      syncEntryText = input.value;
+    });
+    requestAnimationFrame(() => input.focus());
   },
 
   breath(id) {
@@ -3630,6 +4003,8 @@ document.addEventListener('click', async (e) => {
           localStorage.removeItem(SEEN);
           // и диагностику: после «стереть всё» она не должна оставаться
           localStorage.removeItem(DEBUG);
+          // и код сохранения: это тоже секрет, а не данные
+          localStorage.removeItem(SYNC_CODE_KEY);
           // и карантин повреждённых копий: «стереть всё» — это про всё
           for (let i = localStorage.length - 1; i >= 0; i -= 1) {
             const k = localStorage.key(i);
@@ -3658,6 +4033,84 @@ document.addEventListener('click', async (e) => {
 
     case 'paste-parse':
       await importText(pasteText);
+      break;
+
+    /* --------------------- онлайн-копия ------------------------- */
+
+    case 'sync-save':
+      startSyncSave();
+      break;
+
+    case 'sync-load':
+      startSyncLoad();
+      break;
+
+    case 'sync-retry':
+      if (syncRetry === 'load') await syncDoLoad();
+      else await syncDoSave();
+      break;
+
+    case 'sync-code':
+      // код уже есть — показать; кода нет — объяснить, а не выдумать
+      if (!sync.code) {
+        notice = SYNC_CODE_NONE;
+        render();
+      } else {
+        syncEntry = false;
+        syncEntryError = '';
+        go('sync');
+      }
+      break;
+
+    case 'sync-code-done':
+      sync.confirmedAt = Date.now();
+      writeSyncState();
+      if (syncAfterCode === 'save') {
+        syncAfterCode = '';
+        // действие идёт на «Ещё», где видно «Сохраняем…» и отказ с «Повторить»
+        go('more');
+        await syncDoSave();
+      } else {
+        back();
+      }
+      break;
+
+    case 'sync-entry-go': {
+      const raw = String(syncEntryText || '').trim();
+      try {
+        const secret = decodeSyncCode(raw);
+        const keys = await keysOfSyncSecret(secret);
+        sync = { code: encodeSyncCode(secret), confirmedAt: Date.now() };
+        syncKeysCache = { code: sync.code, keys };
+        writeSyncState();
+        syncEntry = false;
+        syncEntryError = '';
+        const after = syncAfterCode;
+        syncAfterCode = '';
+        if (after) {
+          // отказ и «Повторить» живут на «Ещё», а не на экране ввода кода
+          go('more');
+          if (after === 'load') await syncDoLoad();
+          else await syncDoSave();
+        } else {
+          back();
+        }
+      } catch {
+        syncEntryError = SYNC_CODE_ENTRY_BAD;
+        render();
+      }
+      break;
+    }
+
+    case 'sync-apply':
+      applySyncPending();
+      break;
+
+    case 'sync-cancel':
+      syncPending = null;
+      syncError = '';
+      syncRetry = '';
+      render();
       break;
 
     // повреждённое хранилище: выгружаем сырьё, а не собранные данные

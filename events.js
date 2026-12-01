@@ -44,6 +44,8 @@ export const EVENT_KINDS = [
   'message_copy',
   'export_made',
   'import_made',
+  'cloud_saved',
+  'cloud_loaded',
 ];
 
 /** Взгляд — не попытка: в выгрузку он не идёт, но в сырье остаётся. */

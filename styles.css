@@ -1822,6 +1822,29 @@ input::placeholder {
   font-size: 15px;
 }
 
+/* Код сохранения: 26 символов группами. Моноширинный и с разрядкой,
+   чтобы человек не путал 0/O и 1/I при переписывании на бумагу. */
+.code {
+  margin: 18px 0 0;
+  padding: 18px 16px;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 20px;
+  letter-spacing: 0.08em;
+  line-height: 1.5;
+  word-break: normal;
+  user-select: all;
+}
+
+/* Группа кода не рвётся посередине: перенос — только по дефису между
+   группами, иначе человек запишет на бумагу половину группы. */
+.code__g {
+  display: inline-block;
+  white-space: nowrap;
+}
+
 .status {
   margin: 10px 0 0;
   font-size: 17px;
