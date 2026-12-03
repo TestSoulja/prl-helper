@@ -150,6 +150,20 @@ import {
   SYNC_LOAD_BUSY,
   SYNC_SAVE_OK,
   SYNC_SAVE_FAIL,
+  SYNC_PROOF_TITLE,
+  SYNC_PROOF_TIME_LABEL,
+  SYNC_PROOF_SIZE_LABEL,
+  SYNC_PROOF_HASH_LABEL,
+  SYNC_PROOF_SIZE,
+  SYNC_PROOF_ETAG,
+  SYNC_PROOF_READ,
+  SYNC_PROOF_DONE,
+  SYNC_PROOF_NOTE,
+  SYNC_LAST,
+  SYNC_FAIL_TITLE,
+  SYNC_NO_ETAG,
+  SYNC_ETAG_MISMATCH,
+  SYNC_READ_MISMATCH,
   SYNC_NET_FAIL,
   SYNC_NOT_FOUND,
   SYNC_LOAD_BAD,
@@ -323,8 +337,9 @@ import {
   keysOfSyncSecret,
   encryptCopy,
   decryptCopy,
+  sha256Hex,
 } from './sync.js';
-import { saveBlob, loadBlob } from './cloud.js';
+import { saveBlob, loadBlob, etagHash } from './cloud.js';
 
 /* ------------------------------------------------------------------ */
 /*  Состояние                                                          */
@@ -349,16 +364,33 @@ const DEBUG = 'opora.debug';
 // в копию и в файл он не попадает: иначе код уехал бы в переписку.
 const SYNC_CODE_KEY = 'opora.sync.v1';
 
+function readSyncLast(value) {
+  if (!value || typeof value !== 'object') return null;
+  const at = Number(value.at);
+  const size = Number(value.size);
+  const hash = typeof value.hash === 'string' ? value.hash : '';
+  if (!Number.isFinite(at) || at <= 0) return null;
+  if (!Number.isFinite(size) || size <= 0) return null;
+  if (!/^[0-9a-f]{64}$/.test(hash)) return null;
+  return { at, size, hash };
+}
+
 function readSyncState() {
   try {
     const value = JSON.parse(localStorage.getItem(SYNC_CODE_KEY) || 'null');
     if (value && typeof value.code === 'string' && value.code.length === 32) {
-      return { code: value.code, confirmedAt: Number(value.confirmedAt) || 0 };
+      return {
+        code: value.code,
+        confirmedAt: Number(value.confirmedAt) || 0,
+        // Последняя удачная запись — только время, размер и отпечаток.
+        // Ни кода, ни данных здесь нет: код и так лежит в этом ключе.
+        last: readSyncLast(value.last),
+      };
     }
   } catch {
     /* приватный режим — код покажем и попросим записать */
   }
-  return { code: '', confirmedAt: 0 };
+  return { code: '', confirmedAt: 0, last: null };
 }
 
 function writeSyncState() {
@@ -374,10 +406,14 @@ let sync = readSyncState();
 let syncBusy = false;
 // одна строка отказа — вместо тишины
 let syncError = '';
+// отказ сохранения показывает карточку «Не сохранено», отказ загрузки — строку
+let syncErrorFor = '';
 // что предложить повторить: 'save' | 'load' | '' — и больше ничего
 let syncRetry = '';
 // что делается прямо сейчас: 'save' | 'load' | '' — для подписи «Сохраняем…»
 let syncAction = '';
+// доказательство последнего сохранения: показывается карточкой, пока не нажали «Понятно»
+let syncProof = null;
 // после «Я записал(а)» продолжить сохранение, а не просто закрыть экран
 let syncAfterCode = '';
 // ввода кода ещё нет: новый телефон не знает, что искать
@@ -776,6 +812,17 @@ const fmtDate = (t) =>
     hour: '2-digit',
     minute: '2-digit',
   });
+
+/**
+ * Время копии на сервере — по Москве (UTC+3, перевода часов нет с 2014).
+ * Считается от UTC, а не от пояса телефона: иначе на другом телефоне
+ * «когда сохранено» показывалось бы другое.
+ */
+const moscowStamp = (t) => {
+  const d = new Date(Number(t) + 3 * 3600 * 1000);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getUTCDate())}.${p(d.getUTCMonth() + 1)} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`;
+};
 
 /**
  * День `YYYY-MM-DD` словами: «14 марта». Считается как местная дата, а не
@@ -2228,6 +2275,7 @@ const SCREENS = {
           .split('-')
           .map((g) => `<span class="code__g">${esc(g)}</span>`)
           .join('-')}</div>
+        ${syncLastBlock()}
         <p class="lead">${esc(SYNC_CODE_LEAD)}</p>
         ${sync.confirmedAt ? '' : `<p class="hint">${esc(SYNC_CODE_ONCE)}</p>`}
         <div class="safety">${esc(SYNC_CODE_LOST)}</div>
@@ -2784,12 +2832,14 @@ async function syncKeysFor(code) {
 }
 
 function syncNewCode() {
-  sync = { code: encodeSyncCode(newSyncSecret()), confirmedAt: 0 };
+  // Новый код — новая ячейка на сервере: старая запись к ней не относится.
+  sync = { code: encodeSyncCode(newSyncSecret()), confirmedAt: 0, last: null };
   syncKeysCache = { code: '', keys: null };
   writeSyncState();
 }
 
 function syncFail(res, forLoad = false) {
+  syncErrorFor = forLoad ? 'load' : 'save';
   if (res.kind === 'network') {
     syncError = SYNC_NET_FAIL;
     syncRetry = forLoad ? 'load' : 'save';
@@ -2819,27 +2869,66 @@ function syncFail(res, forLoad = false) {
   syncRetry = forLoad ? 'load' : 'save';
 }
 
-/** «Сохранить онлайн»: шифруем ровно ту же копию, что отдаёт файл. */
+/** Отказ сохранения: карточка «Не сохранено», а не тихая строка. */
+function syncSaveFail(text) {
+  syncErrorFor = 'save';
+  syncError = text;
+  syncRetry = 'save';
+}
+
+/**
+ * «Сохранить онлайн»: шифруем ровно ту же копию, что отдаёт файл.
+ * Успех — не «запрос ушёл», а доказательство: 2xx, ETag равен sha256
+ * отправленных байтов, и повторное чтение отдаёт те же байты.
+ */
 async function syncDoSave() {
   if (syncBusy) return;
   syncBusy = true;
   syncError = '';
+  syncErrorFor = '';
   syncRetry = '';
+  syncProof = null;
   syncAction = 'save';
   notice = '';
   render();
   try {
     const keys = await syncKeysFor(sync.code);
     const blob = await encryptCopy(buildCopy(), keys.key);
+    const hash = await sha256Hex(blob);
     const res = await saveBlob({ id: keys.id, token: keys.token, body: blob });
-    if (!res.ok) syncFail(res, false);
-    else {
-      notice = SYNC_SAVE_OK;
-      journal('cloud_saved');
+    if (!res.ok) {
+      syncFail(res, false);
+    } else {
+      const etag = etagHash(res.etag);
+      if (!etag) {
+        syncSaveFail(SYNC_NO_ETAG);
+      } else if (etag !== hash) {
+        syncSaveFail(SYNC_ETAG_MISMATCH);
+      } else {
+        // Доказательство «сервер отдаёт именно это», а не только «принял».
+        // Если перечитать не удалось из-за сети, сохранение всё равно
+        // подтверждено ETag: карточка скажет только про ETag.
+        const again = await loadBlob({ id: keys.id, token: keys.token });
+        let read = false;
+        if (again.ok) {
+          const back = await sha256Hex(again.body);
+          if (back !== hash) syncSaveFail(SYNC_READ_MISMATCH);
+          else read = true;
+        } else if (again.kind !== 'network') {
+          syncSaveFail(SYNC_READ_MISMATCH);
+        }
+        if (!syncError) {
+          const at = Date.now();
+          syncProof = { at, size: blob.length, hash, read };
+          // В памяти экрана — только время, размер и отпечаток.
+          sync.last = { at, size: blob.length, hash };
+          writeSyncState();
+          journal('cloud_saved');
+        }
+      }
     }
   } catch {
-    syncError = SYNC_SAVE_FAIL;
-    syncRetry = 'save';
+    syncSaveFail(SYNC_SAVE_FAIL);
   }
   syncBusy = false;
   syncAction = '';
@@ -2855,6 +2944,7 @@ async function syncDoLoad() {
   if (syncBusy) return;
   syncBusy = true;
   syncError = '';
+  syncErrorFor = '';
   syncRetry = '';
   syncAction = 'load';
   syncPending = null;
@@ -2888,6 +2978,7 @@ async function syncDoLoad() {
       }
     }
   } catch {
+    syncErrorFor = 'load';
     syncError = SYNC_LOAD_BAD;
   }
   syncBusy = false;
@@ -2899,6 +2990,7 @@ async function syncDoLoad() {
 function startSyncSave() {
   if (syncBusy) return;
   syncError = '';
+  syncErrorFor = '';
   syncRetry = '';
   notice = '';
   if (!sync.code) {
@@ -2915,6 +3007,7 @@ function startSyncSave() {
 function startSyncLoad() {
   if (syncBusy) return;
   syncError = '';
+  syncErrorFor = '';
   syncRetry = '';
   notice = '';
   if (!sync.code) {
@@ -2945,6 +3038,7 @@ function applySyncPending() {
   notice = fill(SYNC_LOAD_OK, { n: String(loaded) });
   syncPending = null;
   syncError = '';
+  syncErrorFor = '';
   syncRetry = '';
   render();
 }
@@ -2983,23 +3077,58 @@ function syncPendingBlock() {
     </div>`;
 }
 
-/** Состояние на «Ещё»: занято, отказ с «Повторить», ожидание подтверждения. */
+/** Последняя удачная запись на экране копии: время, размер — и всё. */
+function syncLastBlock() {
+  if (!sync.last) return '';
+  return `<p class="hint">${esc(
+    fill(SYNC_LAST, { when: moscowStamp(sync.last.at), size: String(sync.last.size) }),
+  )}</p>`;
+}
+
+/** Подтверждение с доказательством. Закрывается только кнопкой «Понятно». */
+function syncProofBlock() {
+  if (!syncProof) return '';
+  const p = syncProof;
+  return `
+    <section class="proof" role="status">
+      <h3 class="proof__title">${esc(SYNC_PROOF_TITLE)}</h3>
+      <dl class="proof__facts">
+        <div><dt>${esc(SYNC_PROOF_TIME_LABEL)}</dt><dd>${esc(moscowStamp(p.at))}</dd></div>
+        <div><dt>${esc(SYNC_PROOF_SIZE_LABEL)}</dt><dd>${esc(
+          fill(SYNC_PROOF_SIZE, { size: String(p.size) }),
+        )}</dd></div>
+        <div><dt>${esc(SYNC_PROOF_HASH_LABEL)}</dt><dd><code>${esc(p.hash.slice(0, 8))}…</code></dd></div>
+      </dl>
+      <p class="proof__stamp">${esc(SYNC_PROOF_ETAG)}</p>
+      ${p.read ? `<p class="proof__stamp">${esc(SYNC_PROOF_READ)}</p>` : ''}
+      <button class="btn btn--primary" data-act="sync-proof-done">${esc(SYNC_PROOF_DONE)}</button>
+      <p class="hint">${esc(SYNC_PROOF_NOTE)}</p>
+    </section>`;
+}
+
+/** Отказ: у сохранения — карточка «Не сохранено», у загрузки — строка. */
+function syncFailBlock() {
+  if (!syncError) return '';
+  const retry = syncRetry
+    ? `<button class="btn btn--small" data-act="sync-retry">${esc(SYNC_RETRY)}</button>`
+    : '';
+  if (syncErrorFor === 'save') {
+    return `
+      <section class="proof proof--fail" role="status">
+        <h3 class="proof__title">${esc(SYNC_FAIL_TITLE)}</h3>
+        <p class="status">${esc(syncError)}</p>
+        ${retry}
+      </section>`;
+  }
+  return `<p class="status" role="status">${esc(syncError)}</p>${retry}`;
+}
+
+/** Состояние на «Ещё»: доказательство, отказ, ожидание подтверждения. */
 function syncBlock() {
   if (syncBusy) {
     return `<p class="hint">${esc(syncAction === 'load' ? SYNC_LOAD_BUSY : SYNC_SAVE_BUSY)}</p>`;
   }
-  const parts = [];
-  if (syncError) {
-    parts.push(
-      `<p class="status" role="status">${esc(syncError)}</p>${
-        syncRetry
-          ? `<button class="btn btn--small" data-act="sync-retry">${esc(SYNC_RETRY)}</button>`
-          : ''
-      }`,
-    );
-  }
-  parts.push(syncPendingBlock());
-  return parts.join('');
+  return [syncProofBlock(), syncFailBlock(), syncPendingBlock()].join('');
 }
 
 /* ------------------------------------------------------------------ */
@@ -4118,6 +4247,12 @@ document.addEventListener('click', async (e) => {
       else await syncDoSave();
       break;
 
+    case 'sync-proof-done':
+      // Карточка с доказательством закрывается только этим нажатием.
+      syncProof = null;
+      render();
+      break;
+
     case 'sync-code':
       // код уже есть — показать; кода нет — объяснить, а не выдумать
       if (!sync.code) {
@@ -4148,7 +4283,13 @@ document.addEventListener('click', async (e) => {
       try {
         const secret = decodeSyncCode(raw);
         const keys = await keysOfSyncSecret(secret);
-        sync = { code: encodeSyncCode(secret), confirmedAt: Date.now() };
+        const nextCode = encodeSyncCode(secret);
+        // Тот же код — та же ячейка: последняя удачная запись остаётся.
+        sync = {
+          code: nextCode,
+          confirmedAt: Date.now(),
+          last: sync.code === nextCode ? sync.last : null,
+        };
         syncKeysCache = { code: sync.code, keys };
         writeSyncState();
         syncEntry = false;

@@ -187,6 +187,19 @@ async function aesKey(raw) {
 }
 
 /**
+ * Отпечаток блоба — тот же, что сервер кладёт в ETag. Считается из байтов,
+ * а не из текста копии: шифртекст каждый раз новый из-за IV, поэтому
+ * сравнение «до/после» возможно только по байтам.
+ */
+export async function sha256Hex(bytes) {
+  if (!(bytes instanceof Uint8Array)) throw new TypeError('sha256Hex: ожидались байты');
+  const digest = new Uint8Array(await subtle().digest('SHA-256', bytes));
+  let out = '';
+  for (const byte of digest) out += byte.toString(16).padStart(2, '0');
+  return out;
+}
+
+/**
  * Зашифровать текст копии. Каждое сохранение — новый IV; заголовок
  * "OPR1" стоит первым, чтобы чужой файл отвергался до расшифровки.
  */

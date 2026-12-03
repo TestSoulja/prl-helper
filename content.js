@@ -699,7 +699,31 @@ export const SYNC_SAVE_BUSY = 'Сохраняем…';
 export const SYNC_LOAD_BUSY = 'Смотрим, что на сервере…';
 
 export const SYNC_SAVE_OK = 'Копия сохранена на сервере.';
+
+// Подтверждение — карточка с доказательством, а не «готово»: время по Москве,
+// размер и отпечаток файла. ETag и повторное чтение — то, чем это доказано.
+export const SYNC_PROOF_TITLE = 'Копия сохранена на сервере';
+export const SYNC_PROOF_TIME_LABEL = 'Время по Москве';
+export const SYNC_PROOF_SIZE_LABEL = 'Размер';
+export const SYNC_PROOF_HASH_LABEL = 'Отпечаток файла';
+export const SYNC_PROOF_SIZE = '{size} Б';
+export const SYNC_PROOF_ETAG = 'ETag совпал';
+export const SYNC_PROOF_READ = 'Сервер вернул тот же файл';
+export const SYNC_PROOF_DONE = 'Понятно';
+export const SYNC_PROOF_NOTE =
+  'Без кода сохранения копию не достать. Код показан на экране «Код ' +
+  'сохранения» — сохрани его отдельно.';
+// Строка на экране копии: последняя удачная запись, без нажатия заново.
+export const SYNC_LAST = 'Последняя копия на сервере: {when}, {size} Б.';
+
 export const SYNC_SAVE_FAIL = 'Не получилось сохранить копию. Данные на телефоне целы.';
+export const SYNC_FAIL_TITLE = 'Не сохранено';
+export const SYNC_NO_ETAG =
+  'Сервер не подтвердил сохранение: не прислал отпечаток файла. Данные на телефоне целы.';
+export const SYNC_ETAG_MISMATCH =
+  'Сервер сохранил не тот файл: отпечаток не совпал. Данные на телефоне целы.';
+export const SYNC_READ_MISMATCH =
+  'Сервер вернул другой файл при проверке. Данные на телефоне целы.';
 export const SYNC_NET_FAIL = 'Нет связи с сервером. Данные на телефоне целы.';
 export const SYNC_NOT_FOUND =
   'На сервере нет копии с этим кодом. Код может быть от другого сохранения — ' +

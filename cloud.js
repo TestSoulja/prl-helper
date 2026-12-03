@@ -16,6 +16,18 @@ export const SYNC_MAX_BYTES = 8388608;
 
 const ID_HEADER = 'X-Kluchiki-Id';
 
+/**
+ * ETag сервера как sha256-отпечаток. Сервер может отдать сильный или
+ * слабый тег, в кавычках или без — это не меняет байтов, значит и отпечатка.
+ * Пустая строка значит «сервер не подтвердил сохранение», а не «ладно».
+ */
+export function etagHash(value) {
+  const raw = String(value || '').trim();
+  const strong = raw.startsWith('W/') ? raw.slice(2).trim() : raw;
+  const bare = strong.replace(/^"+|"+$/g, '');
+  return /^[0-9a-fA-F]{64}$/.test(bare) ? bare.toLowerCase() : '';
+}
+
 function headers(id, token, extra = {}) {
   return {
     Authorization: `Bearer ${token}`,
